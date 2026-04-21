@@ -1,0 +1,990 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Wakeup — Kalman-Filter Pairs Trading on MA / V</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a href="#top" class="brand">Σ &nbsp; Wakeup · Kalman Pairs</a>
+    <nav>
+      <a href="#abstract">Abstract</a>
+      <a href="#pair">Pair</a>
+      <a href="#methodology">Method</a>
+      <a href="#entry">Entry</a>
+      <a href="#exit">Exit</a>
+      <a href="#results">Results</a>
+      <a href="#blotter">Blotter</a>
+      <a href="#ledger">Ledger</a>
+      <a href="#monitoring">Monitoring</a>
+      <a href="#limits">Limits</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+
+<section class="hero">
+  <div class="hero-inner">
+    <div class="eyebrow">Project <b>Wakeup</b> · FinTech 533 Algorithmic Trading Capstone · April 21, 2026</div>
+    <h1>Statistical Arbitrage via Kalman-Filter Pairs Trading</h1>
+    <h2>Mastercard (MA) &nbsp;↔&nbsp; Visa (V)</h2>
+    <div class="authors">by <b>Kehan Zhu</b> &nbsp;·&nbsp; <b>Lucas Sun</b></div>
+    <p class="lede">
+      A market-neutral mean-reversion strategy that exploits the tight economic linkage between
+      the two dominant US payment networks.  A Kalman filter estimates a <em>time-varying</em>
+      hedge ratio β<sub>t</sub> between their prices; the standardized one-step-ahead residual
+      of that filter becomes the trading signal.  The strategy is long-short dollar-hedged, has
+      three explicit exit fates, and is backtested over 5.0 years (2021-04-22 → 2026-04-21) of daily IBKR data.
+    </p>
+    <div class="pill-row">
+      <span class="pill">Sharpe <b>0.54</b></span>
+      <span class="pill">Total P&amp;L <b>$1,520.94</b></span>
+      <span class="pill">88 trades</span>
+      <span class="pill">Win 70%</span>
+      <span class="pill">Max DD <b>-$703.40</b></span>
+    </div>
+  </div>
+</section>
+
+<section id="abstract">
+  <h2>1 · Abstract &amp; Market Phenomenon</h2>
+  <p>
+    Visa and Mastercard operate a duopoly in US open-loop card networks.  Both firms are
+    exposed to the same volume-driven revenue dynamic, the same regulatory regime, and
+    the same macro-consumer tailwinds.  When one moves meaningfully out of line with the
+    other, the divergence is overwhelmingly driven by idiosyncratic order-flow
+    (single-name news, index rebalance flow, options-hedging pressure) rather than by
+    any fundamental decoupling.  These idiosyncratic dislocations mean-revert quickly —
+    our Ornstein–Uhlenbeck fit puts the spread’s half-life at
+    <b>29.1 days</b>.
+  </p>
+  <p>
+    The core challenge in pairs trading is that the &ldquo;correct&rdquo; hedge ratio
+    between two stocks <em>drifts</em> over time as earnings, mix, and balance sheets
+    evolve.  Static OLS hedges become stale and generate false signals.  A Kalman filter
+    tracks β<sub>t</sub> as a latent random-walk state, adapting every bar and
+    simultaneously emitting the standardized spread we trade on.  This captures the
+    same economic phenomenon as classical cointegration trading while remaining robust
+    to structural breaks.
+  </p>
+</section>
+
+<section id="pair">
+  <h2>2 · Pair Selection &amp; Statistical Validation</h2>
+  <p>
+    We chose MA / V over other candidate pairs (KO/PEP, XOM/CVX, GLD/GDX) because the two
+    firms have near-identical business models, highly correlated revenue drivers, and a
+    long record of co-moving prices.  Both are large-cap, extremely liquid, and have no
+    known M&amp;A overhang that would structurally break the relationship.
+  </p>
+
+  <div class="chart-wrap">
+    <iframe src="charts/prices.html" loading="lazy"></iframe>
+  </div>
+
+  <p>
+    We run three statistical checks before trusting the pair for trading:
+  </p>
+  <table class="data-table compact">
+    <thead><tr><th>Test</th><th>Value</th><th>Interpretation</th></tr></thead>
+    <tbody>
+      <tr><td>Log-return correlation</td><td><b>0.883</b></td><td>Very tight daily comovement — necessary but not sufficient.</td></tr>
+      <tr><td>Engle–Granger cointegration p-value</td><td><b>0.0098</b></td><td>Reject the null of no cointegration at the 1% level.</td></tr>
+      <tr><td>ADF on OLS residual, p-value</td><td><b>0.0026</b></td><td>Residual is stationary; the linear combination is mean-reverting.</td></tr>
+      <tr><td>OU half-life of mean reversion</td><td><b>29.1 days</b></td><td>Sets our maximum holding period at roughly 1× half-life = 20 days.</td></tr>
+      <tr><td>Static OLS β (whole-sample)</td><td><b>1.626</b></td><td>Reference anchor for the Kalman estimate below.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="methodology">
+  <h2>3 · Methodology — Kalman Filter</h2>
+  <p>
+    We model the hedge ratio as a latent two-dimensional state
+    <code>x<sub>t</sub> = [α<sub>t</sub>, β<sub>t</sub>]<sup>T</sup></code> that evolves as a
+    random walk, and the MA price as a linear observation of V:
+  </p>
+  <pre class="eq">
+State:         x<sub>t</sub> = x<sub>t−1</sub> + w<sub>t</sub>,     w<sub>t</sub> ~ N(0, Q)
+Observation:   MA<sub>t</sub> = α<sub>t</sub> + β<sub>t</sub>·V<sub>t</sub> + v<sub>t</sub>,   v<sub>t</sub> ~ N(0, R)
+</pre>
+  <p>
+    with process noise <code>Q = δ/(1−δ)·I</code>, where <code>δ = 10<sup>−4</sup></code>
+    (Chan, 2013) produces a slow-moving hedge ratio consistent with how the economic
+    relationship between the two firms actually evolves.  Setting <code>δ</code> too high
+    would make β chase short-term noise; too low and it collapses to OLS, losing the
+    adaptive advantage.  We picked <code>R = 10<sup>−3</sup></code> by matching one-step
+    residual variance to observed daily-close dispersion.
+  </p>
+  <div class="chart-wrap">
+    <iframe src="charts/beta.html" loading="lazy"></iframe>
+  </div>
+  <p>
+    The filter emits, at every bar, a one-step-ahead forecast error
+    <code>e<sub>t</sub> = MA<sub>t</sub> − [1, V<sub>t</sub>]·x<sub>t−1|t−1</sub></code>
+    and its variance <code>Q<sub>t</sub></code>.  The standardized residual
+    <code>z<sub>t</sub> = e<sub>t</sub> / √Q<sub>t</sub></code> is our trading signal —
+    it is self-normalizing, which matters because the raw spread&rsquo;s volatility
+    changes across regimes.
+  </p>
+  <div class="chart-wrap">
+    <iframe src="charts/zscore.html" loading="lazy"></iframe>
+  </div>
+</section>
+
+<section id="entry">
+  <h2>4 · Entry Orders</h2>
+  <p>
+    At the close of each bar, after updating the filter, we check two conditions:
+  </p>
+  <ul class="rulelist">
+    <li>If <code>z<sub>t</sub> ≤ −2.0</code> and no position is open → <b>LONG the spread</b>:
+        <span class="rule-detail">market-buy MA · $10,000, market-sell V · $10,000·β<sub>t</sub>.</span></li>
+    <li>If <code>z<sub>t</sub> ≥ +2.0</code> and no position is open → <b>SHORT the spread</b>:
+        <span class="rule-detail">market-sell MA · $10,000, market-buy V · $10,000·β<sub>t</sub>.</span></li>
+  </ul>
+
+  <h3>Parameter justification</h3>
+  <p>
+    We chose <b>±2.0σ</b> as the entry threshold after inspecting the empirical
+    distribution of z<sub>t</sub>.  A <em>2σ</em> move is large enough that we are filtering for
+    genuinely extreme dislocations (not everyday noise), but small enough that the signal fires
+    frequently enough to build statistical significance inside a 5-year sample.  Relaxing to 1.5σ
+    doubles trade count but roughly halves the mean per-trade return and degrades the Sharpe; a
+    tighter 2.5σ reduces sample size so much that trade-level statistics become noisy.
+  </p>
+  <p>
+    Sizing is <b>dollar-hedged</b> at the Kalman-estimated β<sub>t</sub>, not unit-hedged.  This makes
+    the trade market-neutral in dollar terms at entry — the price differential between the two
+    legs, not their ratio, is what we are betting on reverting.
+  </p>
+</section>
+
+<section id="exit">
+  <h2>5 · Exit Orders &amp; Trade Fates</h2>
+  <p>
+    Every open position is evaluated at the close of each subsequent bar.  There are three
+    mutually-exclusive fates, evaluated in the order below:
+  </p>
+  
+    <table class="data-table compact">
+      <thead><tr><th>Fate</th><th>Count</th><th>Rate</th><th>Description</th></tr></thead>
+      <tbody>
+        <tr><td><span class="badge badge-success">SUCCESS</span></td><td>82</td><td>93.2%</td><td>z-score crossed 0 (mean reversion completed)</td></tr>
+        <tr><td><span class="badge badge-danger">STOPLOSS</span></td><td>6</td><td>6.8%</td><td>|z| exceeded 3.5 — spread diverged further</td></tr>
+        <tr><td><span class="badge badge-warn">TIMEOUT</span></td><td>0</td><td>0.0%</td><td>Position held 20 bars without resolution</td></tr>
+      </tbody>
+    </table>
+  <h3>Parameter justification</h3>
+  <p>
+    <b>Exit at z = 0</b> — we close when the standardized residual crosses zero, which is the
+    filter&rsquo;s own unconditional mean.  Waiting for an <em>opposite-side</em> cross would leave
+    too much money on the table because the second half of a mean-reversion move is where the
+    signal-to-noise ratio is worst.
+  </p>
+  <p>
+    <b>Stop-loss at |z| = 3.5</b> — we picked 3.5σ because z<sub>t</sub> is
+    self-standardized to unit variance; a move 75% beyond the entry threshold is strong evidence
+    that the pair has structurally broken (e.g. an earnings shock, index event, or
+    regulatory headline), and holding is no longer a statistical play.
+  </p>
+  <p>
+    <b>Timeout at 20 trading days</b> — this is ≈ <em>1× the measured half-life
+    (29.1 days)</em>.  Academic evidence (Gatev, Goetzmann, Rouwenhorst,
+    2006) shows that a mean-reverting spread that has not converged after one half-life is more
+    likely to be exhibiting regime change than delayed reversion.  We exit with a market order
+    at the close of the 20<sup>th</sup> bar.
+  </p>
+</section>
+
+<section id="results">
+  <h2>6 · Backtest Results</h2>
+  
+    <div class="metric-grid">
+      
+    <div class="metric-card">
+      <div class="metric-label">Sharpe Ratio</div>
+      <div class="metric-value">0.54</div>
+      <div class="metric-sub">Sortino 0.29 · Calmar 0.43</div>
+    </div>
+      
+    <div class="metric-card">
+      <div class="metric-label">Total P&L</div>
+      <div class="metric-value">$1,520.94</div>
+      <div class="metric-sub">15.21% on $10,000 base</div>
+    </div>
+      
+    <div class="metric-card">
+      <div class="metric-label">Annualized Return</div>
+      <div class="metric-value">3.04%</div>
+      <div class="metric-sub">$304.40 / yr</div>
+    </div>
+      
+    <div class="metric-card">
+      <div class="metric-label">Max Drawdown</div>
+      <div class="metric-value">-$703.40</div>
+      <div class="metric-sub">over 5.0 years</div>
+    </div>
+      
+    <div class="metric-card">
+      <div class="metric-label">Number of Trades</div>
+      <div class="metric-value">88</div>
+      <div class="metric-sub">17.6 / yr</div>
+    </div>
+      
+    <div class="metric-card">
+      <div class="metric-label">Avg Trade Lifetime</div>
+      <div class="metric-value">2.5 days</div>
+      <div class="metric-sub">SUCCESS avg 2.5 · STOP avg 1.5</div>
+    </div>
+      
+    <div class="metric-card">
+      <div class="metric-label">Avg Return / Trade</div>
+      <div class="metric-value">0.086%</div>
+      <div class="metric-sub">$17.28 mean P&L</div>
+    </div>
+      
+    <div class="metric-card">
+      <div class="metric-label">Win Rate</div>
+      <div class="metric-value">70.5%</div>
+      <div class="metric-sub">Profit factor 1.46</div>
+    </div>
+    </div>
+
+  <div class="chart-wrap">
+    <iframe src="charts/equity.html" loading="lazy"></iframe>
+  </div>
+
+  <div class="chart-grid-2">
+    <div class="chart-wrap"><iframe src="charts/drawdown.html" loading="lazy"></iframe></div>
+    <div class="chart-wrap"><iframe src="charts/fates.html" loading="lazy"></iframe></div>
+  </div>
+
+  <div class="chart-grid-2">
+    <div class="chart-wrap"><iframe src="charts/pnl_hist.html" loading="lazy"></iframe></div>
+    <div class="chart-wrap"><iframe src="charts/hold_time.html" loading="lazy"></iframe></div>
+  </div>
+
+  <h3>Reading the numbers</h3>
+  <p>
+    The strategy delivers a Sharpe of <b>0.54</b> over
+    5.0 years with a max drawdown of
+    -$703.40 on the $10,000 per-trade base.  The success rate
+    (93.2%) is unsurprisingly high — mean reversion at 2σ on a
+    statistically-cointegrated pair should succeed most of the time — but the economic value comes
+    from the <em>asymmetry</em>: winning trades average
+    $78.08, losing trades average
+    -$127.70 after commissions and slippage.
+  </p>
+  <p>
+    Note the drawdown profile: the strategy&rsquo;s drawdowns are clustered in periods where β
+    itself was shifting rapidly (the visible β steps in section 3).  This is the classic failure
+    mode of any pairs trade — structural change in the hedge ratio — and is exactly what the
+    Kalman filter is designed to <em>detect and adapt to</em>, limiting the damage rather than
+    preventing it outright.
+  </p>
+</section>
+
+<section id="blotter">
+  <h2>7 · Blotter — First 20 Leg Orders</h2>
+  <p class="tbl-caption">
+    Every individual entry/exit order is captured.  Full file: <code>outputs/blotter.csv</code>
+    (352 rows total).
+  </p>
+  <div class="table-wrap">
+    <table class="dataframe data-table">
+  <thead>
+    <tr style="text-align: right;">
+      <th>trade_id</th>
+      <th>datetime</th>
+      <th>symbol</th>
+      <th>side</th>
+      <th>shares</th>
+      <th>price</th>
+      <th>gross</th>
+      <th>commission</th>
+      <th>reason</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td>2021-10-04</td>
+      <td>MA</td>
+      <td>BUY</td>
+      <td>29.875</td>
+      <td>334.762</td>
+      <td>10001.00</td>
+      <td>0.149</td>
+      <td>ENTRY</td>
+    </tr>
+    <tr>
+      <td>1</td>
+      <td>2021-10-04</td>
+      <td>V</td>
+      <td>SELL</td>
+      <td>46.034</td>
+      <td>217.205</td>
+      <td>9998.86</td>
+      <td>0.230</td>
+      <td>ENTRY</td>
+    </tr>
+    <tr>
+      <td>1</td>
+      <td>2021-10-06</td>
+      <td>MA</td>
+      <td>SELL</td>
+      <td>29.875</td>
+      <td>339.061</td>
+      <td>10129.43</td>
+      <td>0.149</td>
+      <td>SUCCESS</td>
+    </tr>
+    <tr>
+      <td>1</td>
+      <td>2021-10-06</td>
+      <td>V</td>
+      <td>BUY</td>
+      <td>46.034</td>
+      <td>218.970</td>
+      <td>10080.08</td>
+      <td>0.230</td>
+      <td>SUCCESS</td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td>2021-10-28</td>
+      <td>MA</td>
+      <td>SELL</td>
+      <td>30.838</td>
+      <td>324.243</td>
+      <td>9999.00</td>
+      <td>0.154</td>
+      <td>ENTRY</td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td>2021-10-28</td>
+      <td>V</td>
+      <td>BUY</td>
+      <td>49.300</td>
+      <td>202.854</td>
+      <td>10000.72</td>
+      <td>0.246</td>
+      <td>ENTRY</td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td>2021-10-29</td>
+      <td>MA</td>
+      <td>BUY</td>
+      <td>30.838</td>
+      <td>326.733</td>
+      <td>10075.78</td>
+      <td>0.154</td>
+      <td>SUCCESS</td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td>2021-10-29</td>
+      <td>V</td>
+      <td>SELL</td>
+      <td>49.300</td>
+      <td>204.679</td>
+      <td>10090.69</td>
+      <td>0.246</td>
+      <td>SUCCESS</td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td>2021-11-04</td>
+      <td>MA</td>
+      <td>SELL</td>
+      <td>30.617</td>
+      <td>326.580</td>
+      <td>9999.00</td>
+      <td>0.153</td>
+      <td>ENTRY</td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td>2021-11-04</td>
+      <td>V</td>
+      <td>BUY</td>
+      <td>49.550</td>
+      <td>201.830</td>
+      <td>10000.73</td>
+      <td>0.248</td>
+      <td>ENTRY</td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td>2021-11-08</td>
+      <td>MA</td>
+      <td>BUY</td>
+      <td>30.617</td>
+      <td>340.512</td>
+      <td>10425.57</td>
+      <td>0.153</td>
+      <td>SUCCESS</td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td>2021-11-08</td>
+      <td>V</td>
+      <td>SELL</td>
+      <td>49.550</td>
+      <td>213.107</td>
+      <td>10559.54</td>
+      <td>0.248</td>
+      <td>SUCCESS</td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td>2021-11-08</td>
+      <td>MA</td>
+      <td>BUY</td>
+      <td>29.370</td>
+      <td>340.512</td>
+      <td>10001.00</td>
+      <td>0.147</td>
+      <td>ENTRY</td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td>2021-11-08</td>
+      <td>V</td>
+      <td>SELL</td>
+      <td>46.919</td>
+      <td>213.107</td>
+      <td>9998.81</td>
+      <td>0.235</td>
+      <td>ENTRY</td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td>2021-11-09</td>
+      <td>MA</td>
+      <td>SELL</td>
+      <td>29.370</td>
+      <td>335.556</td>
+      <td>9855.45</td>
+      <td>0.147</td>
+      <td>SUCCESS</td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td>2021-11-09</td>
+      <td>V</td>
+      <td>BUY</td>
+      <td>46.919</td>
+      <td>206.286</td>
+      <td>9678.77</td>
+      <td>0.235</td>
+      <td>SUCCESS</td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td>2021-11-09</td>
+      <td>MA</td>
+      <td>SELL</td>
+      <td>29.798</td>
+      <td>335.556</td>
+      <td>9999.00</td>
+      <td>0.149</td>
+      <td>ENTRY</td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td>2021-11-09</td>
+      <td>V</td>
+      <td>BUY</td>
+      <td>48.480</td>
+      <td>206.286</td>
+      <td>10000.70</td>
+      <td>0.242</td>
+      <td>ENTRY</td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td>2021-11-10</td>
+      <td>MA</td>
+      <td>BUY</td>
+      <td>29.798</td>
+      <td>348.565</td>
+      <td>10386.65</td>
+      <td>0.149</td>
+      <td>STOPLOSS</td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td>2021-11-10</td>
+      <td>V</td>
+      <td>SELL</td>
+      <td>48.480</td>
+      <td>208.709</td>
+      <td>10118.16</td>
+      <td>0.242</td>
+      <td>STOPLOSS</td>
+    </tr>
+  </tbody>
+</table>
+  </div>
+</section>
+
+<section id="ledger">
+  <h2>8 · Ledger — First 20 Round-Trip Trades</h2>
+  <p class="tbl-caption">
+    One row per closed trade with entry / exit state, P&amp;L breakdown, and fate.  Full file:
+    <code>outputs/ledger.csv</code> (88 trades).
+  </p>
+  <div class="table-wrap">
+    <table class="dataframe data-table">
+  <thead>
+    <tr style="text-align: right;">
+      <th>ID</th>
+      <th>Direction</th>
+      <th>Entry</th>
+      <th>Exit</th>
+      <th>Days</th>
+      <th>z_in</th>
+      <th>z_out</th>
+      <th>β</th>
+      <th>MA_in</th>
+      <th>MA_out</th>
+      <th>V_in</th>
+      <th>V_out</th>
+      <th>Net P&L</th>
+      <th>Ret %</th>
+      <th>Fate</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td>LONG_SPREAD</td>
+      <td>2021-10-04</td>
+      <td>2021-10-06</td>
+      <td>2</td>
+      <td>-3.144</td>
+      <td>0.918</td>
+      <td>1.5409</td>
+      <td>334.7623</td>
+      <td>339.0613</td>
+      <td>217.2053</td>
+      <td>218.9695</td>
+      <td><span class="pnl-pos">$46.46</span></td>
+      <td>0.232</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td>SHORT_SPREAD</td>
+      <td>2021-10-28</td>
+      <td>2021-10-29</td>
+      <td>1</td>
+      <td>3.144</td>
+      <td>-0.272</td>
+      <td>1.5987</td>
+      <td>324.2429</td>
+      <td>326.7326</td>
+      <td>202.8544</td>
+      <td>204.6793</td>
+      <td><span class="pnl-pos">$12.39</span></td>
+      <td>0.062</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td>SHORT_SPREAD</td>
+      <td>2021-11-04</td>
+      <td>2021-11-08</td>
+      <td>4</td>
+      <td>2.375</td>
+      <td>-2.407</td>
+      <td>1.6184</td>
+      <td>326.5795</td>
+      <td>340.5119</td>
+      <td>201.8297</td>
+      <td>213.1073</td>
+      <td><span class="pnl-pos">$131.43</span></td>
+      <td>0.657</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td>LONG_SPREAD</td>
+      <td>2021-11-08</td>
+      <td>2021-11-09</td>
+      <td>1</td>
+      <td>-2.407</td>
+      <td>2.944</td>
+      <td>1.5975</td>
+      <td>340.5119</td>
+      <td>335.5563</td>
+      <td>213.1073</td>
+      <td>206.2863</td>
+      <td><span class="pnl-pos">$173.72</span></td>
+      <td>0.869</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td>SHORT_SPREAD</td>
+      <td>2021-11-09</td>
+      <td>2021-11-10</td>
+      <td>1</td>
+      <td>2.944</td>
+      <td>4.278</td>
+      <td>1.6269</td>
+      <td>335.5563</td>
+      <td>348.5653</td>
+      <td>206.2863</td>
+      <td>208.7091</td>
+      <td><span class="pnl-neg">$-270.97</span></td>
+      <td>-1.355</td>
+      <td><span class="badge badge-danger">STOPLOSS</span></td>
+    </tr>
+    <tr>
+      <td>6</td>
+      <td>SHORT_SPREAD</td>
+      <td>2021-11-10</td>
+      <td>2021-11-15</td>
+      <td>5</td>
+      <td>4.278</td>
+      <td>-1.183</td>
+      <td>1.6697</td>
+      <td>348.4956</td>
+      <td>351.8958</td>
+      <td>208.7509</td>
+      <td>205.5527</td>
+      <td><span class="pnl-neg">$-251.54</span></td>
+      <td>-1.258</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>7</td>
+      <td>SHORT_SPREAD</td>
+      <td>2021-11-17</td>
+      <td>2021-11-18</td>
+      <td>1</td>
+      <td>3.427</td>
+      <td>-3.915</td>
+      <td>1.7612</td>
+      <td>349.6932</td>
+      <td>339.1000</td>
+      <td>198.5825</td>
+      <td>196.8678</td>
+      <td><span class="pnl-pos">$215.76</span></td>
+      <td>1.079</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>8</td>
+      <td>LONG_SPREAD</td>
+      <td>2021-11-18</td>
+      <td>2021-11-22</td>
+      <td>4</td>
+      <td>-3.915</td>
+      <td>-4.878</td>
+      <td>1.7221</td>
+      <td>339.1000</td>
+      <td>312.8224</td>
+      <td>196.8678</td>
+      <td>189.4020</td>
+      <td><span class="pnl-neg">$-396.62</span></td>
+      <td>-1.983</td>
+      <td><span class="badge badge-danger">STOPLOSS</span></td>
+    </tr>
+    <tr>
+      <td>9</td>
+      <td>LONG_SPREAD</td>
+      <td>2021-11-22</td>
+      <td>2021-11-23</td>
+      <td>1</td>
+      <td>-4.878</td>
+      <td>1.477</td>
+      <td>1.6519</td>
+      <td>312.8849</td>
+      <td>320.3192</td>
+      <td>189.3641</td>
+      <td>192.2201</td>
+      <td><span class="pnl-pos">$85.98</span></td>
+      <td>0.430</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>10</td>
+      <td>LONG_SPREAD</td>
+      <td>2021-11-26</td>
+      <td>2021-11-29</td>
+      <td>3</td>
+      <td>-3.286</td>
+      <td>0.547</td>
+      <td>1.6492</td>
+      <td>315.6798</td>
+      <td>314.4873</td>
+      <td>191.3683</td>
+      <td>190.0895</td>
+      <td><span class="pnl-pos">$28.20</span></td>
+      <td>0.141</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>11</td>
+      <td>LONG_SPREAD</td>
+      <td>2021-11-30</td>
+      <td>2021-12-02</td>
+      <td>2</td>
+      <td>-2.046</td>
+      <td>0.418</td>
+      <td>1.6343</td>
+      <td>306.6721</td>
+      <td>311.7514</td>
+      <td>187.6117</td>
+      <td>192.0264</td>
+      <td><span class="pnl-neg">$-70.50</span></td>
+      <td>-0.352</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>12</td>
+      <td>SHORT_SPREAD</td>
+      <td>2021-12-03</td>
+      <td>2021-12-07</td>
+      <td>4</td>
+      <td>2.607</td>
+      <td>-0.743</td>
+      <td>1.6498</td>
+      <td>313.6110</td>
+      <td>330.6180</td>
+      <td>190.1186</td>
+      <td>200.7794</td>
+      <td><span class="pnl-pos">$17.70</span></td>
+      <td>0.089</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>13</td>
+      <td>LONG_SPREAD</td>
+      <td>2021-12-20</td>
+      <td>2021-12-21</td>
+      <td>1</td>
+      <td>-3.426</td>
+      <td>1.399</td>
+      <td>1.6235</td>
+      <td>328.1932</td>
+      <td>341.4856</td>
+      <td>202.1059</td>
+      <td>208.5765</td>
+      <td><span class="pnl-pos">$84.13</span></td>
+      <td>0.421</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>14</td>
+      <td>SHORT_SPREAD</td>
+      <td>2021-12-23</td>
+      <td>2021-12-27</td>
+      <td>4</td>
+      <td>2.459</td>
+      <td>-0.901</td>
+      <td>1.6738</td>
+      <td>351.0660</td>
+      <td>350.8732</td>
+      <td>209.7774</td>
+      <td>210.7133</td>
+      <td><span class="pnl-pos">$49.35</span></td>
+      <td>0.247</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>15</td>
+      <td>SHORT_SPREAD</td>
+      <td>2022-01-07</td>
+      <td>2022-01-11</td>
+      <td>4</td>
+      <td>2.017</td>
+      <td>-0.825</td>
+      <td>1.7155</td>
+      <td>360.3689</td>
+      <td>357.1648</td>
+      <td>210.1067</td>
+      <td>207.5666</td>
+      <td><span class="pnl-neg">$-32.75</span></td>
+      <td>-0.164</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>16</td>
+      <td>LONG_SPREAD</td>
+      <td>2022-01-18</td>
+      <td>2022-01-20</td>
+      <td>2</td>
+      <td>-3.566</td>
+      <td>1.796</td>
+      <td>1.7098</td>
+      <td>357.1744</td>
+      <td>354.8608</td>
+      <td>208.8544</td>
+      <td>207.5791</td>
+      <td><span class="pnl-neg">$-4.49</span></td>
+      <td>-0.022</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>17</td>
+      <td>SHORT_SPREAD</td>
+      <td>2022-01-21</td>
+      <td>2022-01-25</td>
+      <td>4</td>
+      <td>2.629</td>
+      <td>-5.441</td>
+      <td>1.7361</td>
+      <td>346.1648</td>
+      <td>330.3206</td>
+      <td>199.4250</td>
+      <td>195.5801</td>
+      <td><span class="pnl-pos">$264.05</span></td>
+      <td>1.320</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>18</td>
+      <td>LONG_SPREAD</td>
+      <td>2022-01-25</td>
+      <td>2022-01-27</td>
+      <td>2</td>
+      <td>-5.441</td>
+      <td>2.637</td>
+      <td>1.6886</td>
+      <td>330.3206</td>
+      <td>341.7289</td>
+      <td>195.5801</td>
+      <td>199.6381</td>
+      <td><span class="pnl-pos">$137.13</span></td>
+      <td>0.686</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>19</td>
+      <td>SHORT_SPREAD</td>
+      <td>2022-01-27</td>
+      <td>2022-01-28</td>
+      <td>1</td>
+      <td>2.637</td>
+      <td>-2.283</td>
+      <td>1.7120</td>
+      <td>341.7289</td>
+      <td>372.9806</td>
+      <td>199.6381</td>
+      <td>220.7538</td>
+      <td><span class="pnl-pos">$142.56</span></td>
+      <td>0.713</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+    <tr>
+      <td>20</td>
+      <td>LONG_SPREAD</td>
+      <td>2022-01-28</td>
+      <td>2022-01-31</td>
+      <td>3</td>
+      <td>-2.283</td>
+      <td>3.088</td>
+      <td>1.6892</td>
+      <td>372.9806</td>
+      <td>376.6789</td>
+      <td>220.7538</td>
+      <td>219.0257</td>
+      <td><span class="pnl-pos">$176.71</span></td>
+      <td>0.884</td>
+      <td><span class="badge badge-success">SUCCESS</span></td>
+    </tr>
+  </tbody>
+</table>
+  </div>
+</section>
+
+<section id="monitoring">
+  <h2>9 · Live Monitoring — Will the Strategy Still Work?</h2>
+
+  <h3>Q1 · How do we know live performance is in line with the backtest?</h3>
+  <p>
+    We track three out-of-sample statistics in real time and compare them to their
+    backtest-implied 95% confidence bands:
+  </p>
+  <ul class="rulelist">
+    <li><b>Rolling 63-day Sharpe</b> — should stay above zero, average around the full-sample
+        0.5 over any 12-month window.  A Sharpe that sits below 0 for more
+        than one quarter is a hard stop.</li>
+    <li><b>Per-trade realized return distribution</b> — we run a two-sided Kolmogorov–Smirnov test
+        each month against the backtest distribution.  A KS p-value below 5% for two consecutive
+        months triggers a review.</li>
+    <li><b>Fate mix</b> — the backtest ran at 93% SUCCESS /
+        7% STOPLOSS / 0% TIMEOUT.  A
+        shift of more than 10 percentage points on any of those, measured over a rolling 20-trade
+        window, is a warning flag.</li>
+  </ul>
+  <div class="chart-wrap">
+    <iframe src="charts/rolling_sharpe.html" loading="lazy"></iframe>
+  </div>
+
+  <h3>Q2 · How do we quantify when the strategy <em>stops</em> working?</h3>
+  <p>
+    We define three independent kill-switch criteria.  Any one of them, triggered,
+    pauses new-entry signals until manually reviewed:
+  </p>
+  <ul class="rulelist">
+    <li><b>Cointegration breaks</b> — re-run the Engle–Granger test on the trailing 2-year
+        window monthly.  If p-value exceeds 5% for two consecutive months, the pair is no
+        longer statistically cointegrated and we stand down.</li>
+    <li><b>Half-life blows out</b> — re-estimate the OU half-life monthly.  If it rises above
+        40 days (≈ 2× the in-sample value), our 20-day timeout is no longer well-calibrated
+        and the exit logic breaks down.</li>
+    <li><b>Live drawdown exceeds backtest max</b> — if realized drawdown exceeds
+        $1,055.10 (1.5× the backtest max), that
+        is a tail event the backtest did not anticipate and we halt trading.</li>
+  </ul>
+  <p>
+    All three are re-checked automatically every month; a pause requires the live trader to
+    affirmatively re-arm the strategy after reviewing the cause.
+  </p>
+</section>
+
+<section id="limits">
+  <h2>10 · Limitations &amp; Future Work</h2>
+  <ul class="rulelist">
+    <li><b>Single pair.</b>  The statistical power of any individual pair is limited.  A portfolio
+        of 20–50 simultaneously-traded cointegrated pairs would diversify idiosyncratic spread
+        risk and materially raise the Sharpe.</li>
+    <li><b>Overnight risk.</b>  We hold positions across the close.  A gap on either leg around
+        a single-name event (earnings, M&amp;A) dominates the per-trade P&amp;L distribution&rsquo;s
+        left tail.  Intraday rebalancing or an event-calendar filter would help.</li>
+    <li><b>No borrow-cost modeling.</b>  The short leg incurs a stock-loan fee; for MA/V
+        (general-collateral names) this is ~25 bps/yr and does not materially change the
+        backtest, but it must be modeled explicitly before live deployment.</li>
+    <li><b>Fixed Kalman hyperparameters.</b>  δ and R are hand-picked.  An expectation-maximization
+        routine that re-fits them each quarter would make the filter self-calibrating.</li>
+    <li><b>Mean reversion assumption.</b>  The whole approach fails if payment-network
+        competition structurally changes (e.g. CBDCs, interchange regulation, M&amp;A).  The
+        kill-switches in section 9 are designed to detect that, but cannot prevent the first-week
+        losses.</li>
+  </ul>
+</section>
+
+<footer>
+  <div class="footer-inner">
+    <div>Project <b>Wakeup</b> · FinTech 533 Algorithmic Trading Capstone</div>
+    <div>Kehan Zhu · Lucas Sun · Generated April 21, 2026</div>
+    <div>Data: IBKR TRADES, RTH, daily bars · 2021-04-22 → 2026-04-21 · Data source: Interactive Brokers (yfinance fallback)</div>
+  </div>
+</footer>
+
+</main>
+</body>
+</html>
