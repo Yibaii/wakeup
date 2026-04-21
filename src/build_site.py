@@ -11,7 +11,7 @@ from datetime import datetime
 
 import pandas as pd
 
-SITE_DIR = os.path.join(os.path.dirname(__file__), "..", "website")
+SITE_DIR = os.path.join(os.path.dirname(__file__), "..", "docs")
 
 
 def _fmt_money(x: float) -> str:

@@ -72,13 +72,13 @@ def main():
     viz.plot_fate_pie(bt["ledger"])
     viz.plot_hold_time(bt["ledger"])
     viz.plot_rolling_sharpe(bt["equity"])
-    print("      Charts → website/charts/")
+    print("      Charts → docs/charts/")
 
     # Build the website (import only after data exists so Jinja-free templating works)
     from build_site import build_site
     build_site(prices=prices, report=report, cfg=cfg, metrics=m,
                blotter=bt["blotter"], ledger=bt["ledger"])
-    print("Website → website/index.html")
+    print("Website → docs/index.html")
 
 
 if __name__ == "__main__":

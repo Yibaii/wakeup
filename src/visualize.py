@@ -13,7 +13,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-CHART_DIR = os.path.join(os.path.dirname(__file__), "..", "website", "charts")
+CHART_DIR = os.path.join(os.path.dirname(__file__), "..", "docs", "charts")
 os.makedirs(CHART_DIR, exist_ok=True)
 
 # Unified academic/whitepaper palette

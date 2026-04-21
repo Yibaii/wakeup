@@ -7,7 +7,7 @@ A Kalman filter estimates a time-varying hedge ratio β(t); the standardized
 one-step-ahead residual of the filter becomes the trading signal.
 Backtested over 5 years of daily IBKR TRADES data.
 
-Live report: **[website/index.html](website/index.html)**
+Live report: **[docs/index.html](docs/index.html)**
 
 ## Project layout
 
@@ -19,10 +19,10 @@ Live report: **[website/index.html](website/index.html)**
 │   ├── kalman.py        Kalman filter for dynamic hedge ratio
 │   ├── backtest.py      Event-driven backtest w/ blotter & ledger
 │   ├── metrics.py       Sharpe, Sortino, Calmar, fate breakdown…
-│   ├── visualize.py     Plotly charts → website/charts/*.html
+│   ├── visualize.py     Plotly charts → docs/charts/*.html
 │   ├── build_site.py    Static HTML generator
 │   └── run_all.py       End-to-end pipeline
-├── website/
+├── docs/
 │   ├── index.html       (generated) main report page
 │   ├── style.css
 │   └── charts/          (generated) interactive Plotly HTML
@@ -82,5 +82,5 @@ Without a running TWS/IB Gateway, the loader transparently falls back to
 - Total P&L $1,520.94 on $10,000 per-trade capital base
 - Max drawdown −$703 · Avg trade lifetime 2.5 days · Win rate 70.5%
 
-See [`website/index.html`](website/index.html) for the full report, including
+See [`docs/index.html`](docs/index.html) for the full report, including
 entry/exit rationale, monitoring rules, and kill-switch criteria.
